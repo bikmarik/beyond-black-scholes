@@ -12,8 +12,8 @@ import pandas as pd
 from matplotlib.colors import TwoSlopeNorm
 from matplotlib.ticker import PercentFormatter
 
-from .config import ALL_MODEL_MIX, DESIGN, HEDGING_MODELS
 from .figures import PALETTE, heading, save, setup
+from .simulation.config import ALL_MODEL_MIX, DESIGN, HEDGING_MODELS
 
 MIX_COLOR = "#8b2864"
 

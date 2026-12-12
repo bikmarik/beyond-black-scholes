@@ -9,14 +9,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .audit import audit_bounds, audit_ledger, audit_merton
-from .calibration import Physical, fit_options, fit_physical, read_spot
-from .config import ALL_MODEL_MIX, COMPOSITIONS, DESIGN, DT, HEDGING_MODELS
+from .analysis.audit import audit_bounds, audit_ledger, audit_merton
+from .analysis.inference import paired_mean
+from .estimation.calibration import Physical, fit_options, fit_physical, read_spot
+from .estimation.model_calibration import AdditionalModels, calibrate_additional
 from .experiment import block_ranges
-from .inference import paired_mean
-from .market import ExtendedPricing, build_book, simulate
-from .model_calibration import AdditionalModels, calibrate_additional
-from .options import Heston, HestonGreeks
+from .models.options import Heston, HestonGreeks
+from .simulation.config import ALL_MODEL_MIX, COMPOSITIONS, DESIGN, DT, HEDGING_MODELS
+from .simulation.market import ExtendedPricing, build_book, simulate
 
 RETURN_CAPS = (0.02, 0.03, DESIGN.return_band, 0.06, 0.08)
 

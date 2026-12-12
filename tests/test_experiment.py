@@ -8,28 +8,13 @@ from pathlib import Path
 
 import numpy as np
 
-from src.audit import audit_merton
-from src.calibration import fit_physical, read_spot
-from src.config import (
-    ALL_MODEL_MIX,
-    DESIGN,
-    HEDGERS,
-    HEDGING_MODELS,
-    INITIAL_ARMS,
-    TRADERS,
-)
+from src.analysis.audit import audit_merton
+from src.analysis.diversity_regression import clustered_ols
+from src.analysis.inference import holm, paired_mean
 from src.diversity import diversity_design
-from src.diversity_regression import clustered_ols
-from src.forecasts import Garch, PriceCorrection, corrected_bs
-from src.inference import holm, paired_mean
-from src.market import (
-    ExtendedPricing,
-    build_book,
-    clear_auction,
-    simulate,
-    synchronisation,
-)
-from src.options import (
+from src.estimation.calibration import fit_physical, read_spot
+from src.models.forecasts import Garch, PriceCorrection, corrected_bs
+from src.models.options import (
     Heston,
     HestonFourier,
     HestonGreeks,
@@ -38,6 +23,21 @@ from src.options import (
     black_scholes,
     leland,
     merton,
+)
+from src.simulation.config import (
+    ALL_MODEL_MIX,
+    DESIGN,
+    HEDGERS,
+    HEDGING_MODELS,
+    INITIAL_ARMS,
+    TRADERS,
+)
+from src.simulation.market import (
+    ExtendedPricing,
+    build_book,
+    clear_auction,
+    simulate,
+    synchronisation,
 )
 
 

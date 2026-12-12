@@ -15,7 +15,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 python -m src.
 python -m src.figures
 ```
 
-The included extracts let the experiment run offline. See [data provenance](data/README.md) and the [experimental protocol](assets/protocol.md). Each worker handles independent seed blocks. A full run records one complete agent ledger by default. Pass `--ledger all` for full individual tapes across all 50 blocks, which require several GB. The small public example stores aggregate paths from the first block.
+The included extracts let the experiment run offline. See [data provenance](data/README.md) and the [experimental protocol](docs/protocol.md). Each worker handles independent seed blocks. A full run records one complete agent ledger by default. Pass `--ledger all` for full individual tapes across all 50 blocks, which require several GB. The small public example stores aggregate paths from the first block.
 
 Run the numerical audit, cap sensitivity and full combinatorial follow-up with:
 
@@ -26,7 +26,7 @@ python -m src.diversity --workers 4
 python -m src.final_figures
 ```
 
-See the [research checks and final figures](assets/research_checks.md).
+See the [research checks and final figures](docs/research_checks.md).
 
 ## Results
 

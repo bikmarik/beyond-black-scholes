@@ -7,7 +7,7 @@ import pandas as pd
 from scipy.special import xlogy
 from scipy.stats import t
 
-from .config import DESIGN, HEDGING_MODELS
+from ..simulation.config import DESIGN, HEDGING_MODELS
 
 
 def clustered_ols(

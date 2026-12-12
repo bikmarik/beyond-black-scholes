@@ -14,7 +14,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 from matplotlib.ticker import PercentFormatter
 
-from .config import MODEL_FAMILIES
+from .simulation.config import MODEL_FAMILIES
 
 PALETTE = {
     "BS": "#176991",

@@ -9,14 +9,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .calibration import Physical, fit_options, fit_physical, read_spot
-from .config import ALL_MODEL_MIX, DESIGN, DT, HEDGERS, HEDGING_MODELS
-from .diversity_regression import fit_diversity_regression
+from .analysis.diversity_regression import fit_diversity_regression
+from .analysis.inference import paired_mean
+from .estimation.calibration import Physical, fit_options, fit_physical, read_spot
+from .estimation.model_calibration import AdditionalModels, calibrate_additional
 from .experiment import block_ranges
-from .inference import paired_mean
-from .market import ExtendedPricing, build_book, simulate
-from .model_calibration import AdditionalModels, calibrate_additional
-from .options import Heston, HestonGreeks
+from .models.options import Heston, HestonGreeks
+from .simulation.config import ALL_MODEL_MIX, DESIGN, DT, HEDGERS, HEDGING_MODELS
+from .simulation.market import ExtendedPricing, build_book, simulate
 
 
 @dataclass(frozen=True)

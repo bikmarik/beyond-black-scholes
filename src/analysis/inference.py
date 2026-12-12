@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from .config import DESIGN, MODEL_FAMILIES, Design
+from ..simulation.config import DESIGN, MODEL_FAMILIES, Design
 
 
 @dataclass(frozen=True)

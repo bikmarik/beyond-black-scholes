@@ -6,7 +6,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.signal import lfilter
 
-from .config import HOURS_PER_YEAR
+from ..simulation.config import HOURS_PER_YEAR
 from .options import black_scholes
 
 # Fixed experts are two-state lognormal mixtures with both volatility and
