@@ -1,13 +1,25 @@
 """Regression checks for numerical and economic contracts (OpenAI Codex)."""
 
 import unittest
+from collections import Counter
 from dataclasses import replace
+from itertools import combinations
 from pathlib import Path
 
 import numpy as np
 
+from src.audit import audit_merton
 from src.calibration import fit_physical, read_spot
-from src.config import DESIGN, HEDGERS, INITIAL_ARMS, TRADERS
+from src.config import (
+    ALL_MODEL_MIX,
+    DESIGN,
+    HEDGERS,
+    HEDGING_MODELS,
+    INITIAL_ARMS,
+    TRADERS,
+)
+from src.diversity import diversity_design
+from src.diversity_regression import clustered_ols
 from src.forecasts import Garch, PriceCorrection, corrected_bs
 from src.inference import holm, paired_mean
 from src.market import (
@@ -59,6 +71,29 @@ class AuctionTests(unittest.TestCase):
         np.testing.assert_allclose(sync, [-1 / 6])
         np.testing.assert_array_equal(constant, [1])
 
+    def test_seven_model_book_balances_strikes_expiries_and_cadences_through_rotation(
+        self,
+    ) -> None:
+        physical = fit_physical(read_spot(Path("data/btc_spot_hourly.csv")))
+        design = replace(DESIGN, liquidity=(1.0,))
+        first = build_book(physical, design, ("BS", ALL_MODEL_MIX))
+        rotated = build_book(physical, design, ("BS", ALL_MODEL_MIX), mix_rotation=1)
+        book_expiry = first.maturity[first.option_index]
+        self.assertTrue(np.all(first.hedge_model[1] != rotated.hedge_model[1]))
+        for book in (first, rotated):
+            for name in HEDGING_MODELS:
+                group = book.hedge_model[1] == name
+                self.assertEqual(int(group.sum()), 10)
+                self.assertEqual(
+                    len(np.unique(book.strike[book.option_index[group]])), 7
+                )
+                np.testing.assert_array_equal(
+                    np.unique(book_expiry[group], return_counts=True)[1], [6, 4]
+                )
+                np.testing.assert_array_equal(
+                    np.unique(book.cadence[group], return_counts=True)[1], [6, 4]
+                )
+
     def test_leland_fills_match_bs_at_zero_fee_and_change_at_positive_fee(self) -> None:
         physical = fit_physical(read_spot(Path("data/btc_spot_hourly.csv")))
         greeks = HestonGreeks(0.26, 0.36, Heston(2.0, 0.22, 0.89, -0.43, 0.25))
@@ -108,7 +143,11 @@ class AuctionTests(unittest.TestCase):
         design = replace(
             DESIGN, steps=100, burn=20, window=12, validation_delay=28, liquidity=(1.0,)
         )
-        book = build_book(physical, design)
+        book = build_book(
+            physical,
+            design,
+            (*INITIAL_ARMS, "Merton", "Bates", "BS + GARCH", "BS + ML", ALL_MODEL_MIX),
+        )
         result = simulate(
             0,
             np.random.SeedSequence(13),
@@ -118,6 +157,7 @@ class AuctionTests(unittest.TestCase):
             design,
             retain=True,
             pricing=advanced,
+            audit=True,
         )
         fills = result.paths["fills_btc"][design.burn :, :, -HEDGERS:]
         bs = fills[:, book.label == "BS", :]
@@ -131,6 +171,15 @@ class AuctionTests(unittest.TestCase):
                 np.testing.assert_array_equal(
                     result.paths["hedge_model"][selected], label
                 )
+        mixed = book.label == ALL_MODEL_MIX
+        assigned = result.paths["hedge_model"][mixed][0]
+        mixed_fills = fills[:, mixed, :][:, 0]
+        for model in HEDGING_MODELS:
+            self.assertTrue(np.any(mixed_fills[:, assigned == model]))
+        bs_row = next(row for row in result.rows if row["composition"] == "BS")
+        self.assertEqual(
+            bs_row["gamma_live_btc_per_pct"], bs_row["gamma_common_btc_per_pct"]
+        )
 
 
 class OptionTests(unittest.TestCase):
@@ -205,6 +254,14 @@ class OptionTests(unittest.TestCase):
             black_scholes(spot, strike, tau, np.array(0.25)),
         )
 
+    def test_merton_price_and_greeks_match_reference_with_both_jump_compensator_signs(
+        self,
+    ) -> None:
+        for log_mean in (-0.25, 0.15):
+            with self.subTest(log_mean=log_mean):
+                summary = audit_merton(Merton(0.21, Jumps(4.0, log_mean, 0.35)))
+                self.assertEqual(summary["grid_points"], 147)
+
     def test_bates_jump_factor_has_heston_limit_and_consistent_greeks(self) -> None:
         params = Heston(3.5, 0.32, 1.20, -0.30, 0.26)
         m = np.log(np.array([0.85, 1, 1.15]))
@@ -268,6 +325,41 @@ class ForecastTests(unittest.TestCase):
 
 class InferenceTests(unittest.TestCase):
     """Check multiple testing and the signs of the paired alternatives."""
+
+    def test_alternative_mix_design_balances_pair_exposure_and_contains_proposed_arms(
+        self,
+    ) -> None:
+        design = diversity_design()
+        proposed = {
+            2: {"BS", "Heston"},
+            3: {"BS", "Heston", "Leland"},
+            5: {"BS", "Heston", "Leland", "Merton", "Bates"},
+            7: set(HEDGING_MODELS),
+        }
+        self.assertEqual(len(design), 127)
+        self.assertEqual(len({frozenset(mix.models) for mix in design}), 127)
+        for level, count in ((2, 21), (3, 35), (4, 35), (5, 21), (6, 7), (7, 1)):
+            panel = [mix for mix in design if len(mix.models) == level]
+            self.assertEqual(len(panel), count)
+            self.assertEqual(
+                [set(mix.models) for mix in panel if mix.proposed],
+                [proposed[level]] if level in proposed else [],
+            )
+            pairs = Counter(
+                pair for mix in panel for pair in combinations(sorted(mix.models), 2)
+            )
+            self.assertEqual(len(pairs), 21)
+            self.assertEqual(len(set(pairs.values())), 1)
+
+    def test_clustered_ols_removes_seed_offsets_and_reports_independent_clusters(
+        self,
+    ) -> None:
+        x = np.tile(np.array([0.0, 1.0, 3.0]), 8)
+        seeds = np.repeat(np.arange(8), 3)
+        y = 2.5 * x + 7 * seeds
+        summary = clustered_ols(x[:, None], y, seeds, ["effect"])
+        self.assertAlmostEqual(summary.loc[0, "coefficient_bp"], 2.5)
+        self.assertEqual(summary.loc[0, "seed_clusters"], 8)
 
     def test_holm_returns_monotone_adjustments_in_original_order(self) -> None:
         np.testing.assert_allclose(

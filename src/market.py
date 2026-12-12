@@ -9,11 +9,13 @@ from scipy.stats import ncx2
 from .calibration import Physical
 from .config import (
     ADDITIONAL_ARMS,
+    ALL_MODEL_MIX,
     COMPOSITIONS,
     DESIGN,
     DT,
     FUNDAMENTALISTS,
     HEDGERS,
+    HEDGING_MODELS,
     HOURS_PER_YEAR,
     MOMENTUM_TRADERS,
     NOISE_TRADERS,
@@ -36,8 +38,14 @@ class MarketBook:
     phase: np.ndarray
     liquidity: np.ndarray
     label: np.ndarray
-    uses_heston: np.ndarray
+    hedge_model: np.ndarray
+    model_masks: dict[str, np.ndarray]
     active: np.ndarray
+
+    @property
+    def uses_heston(self) -> np.ndarray:
+        """Return the individual Heston assignment mask."""
+        return self.model_masks["Heston"]
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,8 @@ def build_book(
     physical: Physical,
     design: Design = DESIGN,
     compositions: tuple[str, ...] = COMPOSITIONS,
+    mix_rotation: int = 0,
+    mixed_sets: dict[str, tuple[str, ...]] | None = None,
 ) -> MarketBook:
     """Build 35 matched option pairs and assign the book to every market.
 
@@ -87,6 +97,8 @@ def build_book(
         physical: Fitted spot price used to scale relative strikes.
         design: Strikes, expiries, and liquidity design.
         compositions: Market arms to instantiate at each depth.
+        mix_rotation: Rotation of model labels on the exploratory mixed book.
+        mixed_sets: Optional labels mapped to the pricing models in each additional mix.
 
     Returns:
         Shared contracts and hedge schedules plus arm-level treatment assignments.
@@ -102,11 +114,33 @@ def build_book(
     put = np.repeat((pair + strike_index) % 2, 2)
     cadence = np.repeat(1 + (pair % 2), 2)
     phase = np.repeat(strike_index % (1 + pair % 2), 2)
-    label = np.tile(compositions, len(design.liquidity))
+    label = np.tile(np.asarray(compositions, dtype="U16"), len(design.liquidity))
     depth = np.repeat(design.liquidity, len(compositions))
-    uses_heston = (label[:, None] == "Heston") | (
-        (label[:, None] == "Mixed") & (np.arange(HEDGERS) % 2 == 1)
+    hedge_model = np.broadcast_to(label[:, None], (len(label), HEDGERS)).copy()
+    hedge_model[label == "Mixed"] = np.where(
+        np.arange(HEDGERS) % 2 == 1, "Heston", "BS"
     )
+    if ALL_MODEL_MIX in compositions:
+        if len(strikes) != len(HEDGING_MODELS):
+            raise ValueError(
+                "The seven-model mix requires one strike cohort per model."
+            )
+        # Each ordinal within a strike cohort visits every model once across
+        # strikes. Expiry and rehedging cadence therefore balance by model.
+        slots = np.arange(HEDGERS) % (2 * pairs_per_strike)
+        across_strikes = np.repeat(strike_index, 2)
+        indices = (slots + across_strikes + mix_rotation) % len(HEDGING_MODELS)
+        hedge_model[label == ALL_MODEL_MIX] = np.asarray(HEDGING_MODELS)[indices]
+    if mixed_sets is not None:
+        for name, models in mixed_sets.items():
+            if len(set(models)) != len(models) or not set(models).issubset(
+                HEDGING_MODELS
+            ):
+                raise ValueError(f"{name} must assign distinct supported hedge models.")
+            if not 2 <= len(models) <= HEDGERS:
+                raise ValueError(f"{name} must contain at least two models.")
+            assignment = (np.arange(HEDGERS) + mix_rotation) % len(models)
+            hedge_model[label == name] = np.asarray(models)[assignment]
     return MarketBook(
         strike=np.repeat(strikes, len(expiries)) * physical.spot,
         maturity=np.tile(expiries, len(strikes)),
@@ -116,7 +150,8 @@ def build_book(
         phase=phase,
         liquidity=depth,
         label=label,
-        uses_heston=uses_heston,
+        hedge_model=hedge_model,
+        model_masks={model: hedge_model == model for model in HEDGING_MODELS},
         active=label != "Static",
     )
 
@@ -197,6 +232,112 @@ def synchronisation(orders: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     )
 
 
+def hedge_greeks(
+    book: MarketBook,
+    greeks: HestonGreeks,
+    pricing: ExtendedPricing | None,
+    spot: np.ndarray,
+    annual_ewma: np.ndarray,
+    garch_state: np.ndarray | None,
+    tau: np.ndarray,
+    physical: Physical,
+    design: Design,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Evaluate every option writer's delta and gamma at the given public market states.
+
+    Args:
+        book: Contracts, schedules, and individual model assignments.
+        greeks: Heston price-derivative grid.
+        pricing: Calibrated extensions used by the corresponding hedgers.
+        spot: Underlying spot by market.
+        annual_ewma: Observable annual return variance by market.
+        garch_state: Next-hour conditional variance per market, when fitted.
+        tau: Remaining years per contract.
+        physical: Reference level for mapping physical to pricing variance.
+        design: Variance floor and actual execution commission.
+
+    Returns:
+        Long-option delta and gamma arrays indexed by market and hedger.
+    """
+    params = greeks.params
+    floor_state = np.maximum(annual_ewma, design.variance_floor)
+    variance = (params.initial_variance / physical.theta) * floor_state
+    strikes = book.strike
+    index = book.option_index
+    bs_variance = mean_variance(tau, variance[:, None], params)
+    _, bs_delta, bs_gamma = black_scholes(spot[:, None], strikes, tau, bs_variance)
+    h_delta, h_log_gamma = greeks.evaluate(
+        np.log(spot[:, None] / strikes), tau, variance[:, None]
+    )
+    delta = np.where(book.uses_heston, h_delta[:, index], bs_delta[:, index])
+    gamma = np.where(
+        book.uses_heston, h_log_gamma[:, index] / spot[:, None], bs_gamma[:, index]
+    )
+
+    def assign(
+        model: str, rows: np.ndarray, model_delta: np.ndarray, model_gamma: np.ndarray
+    ) -> None:
+        """Assign derivative values only to hedgers who use the selected model."""
+        mask = book.model_masks[model][rows]
+        delta[rows] = np.where(mask, model_delta, delta[rows])
+        gamma[rows] = np.where(mask, model_gamma, gamma[rows])
+
+    leland_rows = book.model_masks["Leland"].any(axis=1)
+    if leland_rows.any():
+        _, model_delta, model_gamma = leland(
+            spot[leland_rows, None],
+            strikes[index],
+            tau[index],
+            bs_variance[leland_rows][:, index],
+            book.cadence * DT,
+            design.fee,
+        )
+        assign("Leland", leland_rows, model_delta, model_gamma)
+    if pricing is not None and garch_state is not None:
+        anchor = mean_variance(tau, np.asarray(params.initial_variance), params)
+        merton_rows = book.model_masks["Merton"].any(axis=1)
+        if merton_rows.any():
+            _, model_delta, model_gamma = merton(
+                spot[merton_rows, None], strikes, tau, pricing.merton
+            )
+            assign("Merton", merton_rows, model_delta[:, index], model_gamma[:, index])
+        bates_rows = book.model_masks["Bates"].any(axis=1)
+        if bates_rows.any():
+            bates_spot = spot[bates_rows, None]
+            bates_var = (
+                pricing.bates.params.initial_variance / physical.theta
+            ) * floor_state[bates_rows, None]
+            model_delta, scaled_gamma = pricing.bates.evaluate(
+                np.log(bates_spot / strikes), tau, bates_var
+            )
+            assign(
+                "Bates",
+                bates_rows,
+                model_delta[:, index],
+                scaled_gamma[:, index] / bates_spot,
+            )
+        garch_rows = book.model_masks["BS + GARCH"].any(axis=1)
+        if garch_rows.any():
+            forecast = pricing.garch.forecast_average(
+                garch_state[garch_rows, None], tau
+            )
+            garch_var = anchor * forecast / pricing.garch.unconditional
+            _, model_delta, model_gamma = black_scholes(
+                spot[garch_rows, None], strikes, tau, garch_var
+            )
+            assign(
+                "BS + GARCH", garch_rows, model_delta[:, index], model_gamma[:, index]
+            )
+        ml_rows = book.model_masks["BS + ML"].any(axis=1)
+        if ml_rows.any():
+            ml_variance = pricing.ml.variance * bs_variance[ml_rows] / anchor
+            _, model_delta, model_gamma = corrected_bs(
+                spot[ml_rows, None], strikes, tau, ml_variance, pricing.ml
+            )
+            assign("BS + ML", ml_rows, model_delta[:, index], model_gamma[:, index])
+    return delta - book.put, gamma
+
+
 def simulate(
     block: int,
     seed: np.random.SeedSequence,
@@ -206,6 +347,7 @@ def simulate(
     design: Design = DESIGN,
     retain: bool = False,
     pricing: ExtendedPricing | None = None,
+    audit: bool = False,
 ) -> RunBlock:
     """Simulate one independent block of paired market arms.
 
@@ -218,6 +360,7 @@ def simulate(
         design: Auction, shock, and measurement settings.
         retain: Whether to keep individual ledgers and aggregate paths.
         pricing: Fitted inputs for the Merton, Bates, GARCH, and ML arms.
+        audit: Record cap binding and gamma at the common BS pre-shock state.
 
     Returns:
         One outcome per arm and depth, plus any retained paths.
@@ -236,21 +379,26 @@ def simulate(
     ewma_weight = 1 - np.exp2(-1 / design.bs_ewma_half_life)
     put = book.put
     idx = book.option_index
-    uses_leland = book.label == "Leland"
-    rebalance_years = book.cadence * DT
-    merton_markets, bates_markets, garch_markets, ml_markets = (
-        book.label == label for label in ADDITIONAL_ARMS
-    )
-    extended = np.isin(book.label, ADDITIONAL_ARMS).any()
-    if extended and pricing is None:
+    if pricing is None and np.isin(book.hedge_model, ADDITIONAL_ARMS).any():
         raise ValueError(
             "The additional market arms require fitted pricing parameters."
         )
-    if pricing is not None:
-        garch_state = np.full(
-            np.count_nonzero(garch_markets), pricing.garch.unconditional
+    garch_state = (
+        np.full(markets, pricing.garch.unconditional) if pricing is not None else None
+    )
+    if audit:
+        bs_indices = dict(
+            zip(book.liquidity[book.label == "BS"], np.flatnonzero(book.label == "BS"))
         )
-        bates_variance_ratio = pricing.bates.params.initial_variance / physical.theta
+        if any(depth_value not in bs_indices for depth_value in book.liquidity):
+            raise ValueError("Gamma auditing requires a BS market at each depth.")
+        reference = np.array(
+            [bs_indices[depth_value] for depth_value in book.liquidity]
+        )
+        state_matched_gamma = np.empty(markets)
+        live_scaled_gamma = np.empty(markets)
+        capped_hours = np.zeros(markets, dtype=int)
+        capped_post_shock = np.zeros(markets, dtype=int)
 
     log_spot = np.zeros(markets)
     trend = np.zeros(markets)
@@ -340,61 +488,29 @@ def simulate(
         )
         tau = book.maturity - step * DT
         variance = variance_ratio * np.maximum(realized, design.variance_floor)
-        bs_var = mean_variance(tau, variance[:, None], q_params)
-        _, bs_delta, bs_gamma = black_scholes(spot[:, None], book.strike, tau, bs_var)
-        h_delta, h_log_gamma = greeks.evaluate(
-            np.log(spot[:, None] / book.strike), tau, variance[:, None]
+        delta, gamma = hedge_greeks(
+            book, greeks, pricing, spot, realized, garch_state, tau, physical, design
         )
-        delta = np.where(book.uses_heston, h_delta[:, idx], bs_delta[:, idx])
-        gamma = np.where(
-            book.uses_heston, h_log_gamma[:, idx] / spot[:, None], bs_gamma[:, idx]
-        )
-        _, leland_delta, leland_gamma = leland(
-            spot[uses_leland, None],
-            book.strike[idx],
-            tau[idx],
-            bs_var[uses_leland][:, idx],
-            rebalance_years,
-            design.fee,
-        )
-        delta[uses_leland] = leland_delta
-        gamma[uses_leland] = leland_gamma
-        if pricing is not None:
-            snapshot_anchor = mean_variance(
-                tau, np.asarray(q_params.initial_variance), q_params
-            )
-            if merton_markets.any():
-                _, merton_delta, merton_gamma = merton(
-                    spot[merton_markets, None], book.strike, tau, pricing.merton
-                )
-                delta[merton_markets] = merton_delta[:, idx]
-                gamma[merton_markets] = merton_gamma[:, idx]
-            bates_spot = spot[bates_markets, None]
-            bates_variance = bates_variance_ratio * np.maximum(
-                realized[bates_markets, None], design.variance_floor
-            )
-            bates_delta, bates_scaled_gamma = pricing.bates.evaluate(
-                np.log(bates_spot / book.strike), tau, bates_variance
-            )
-            delta[bates_markets] = bates_delta[:, idx]
-            gamma[bates_markets] = bates_scaled_gamma[:, idx] / bates_spot
-            forecast = pricing.garch.forecast_average(garch_state[:, None], tau)
-            garch_var = snapshot_anchor * forecast / pricing.garch.unconditional
-            _, garch_delta, garch_gamma = black_scholes(
-                spot[garch_markets, None], book.strike, tau, garch_var
-            )
-            delta[garch_markets] = garch_delta[:, idx]
-            gamma[garch_markets] = garch_gamma[:, idx]
-            ml_var = pricing.ml.variance * bs_var[ml_markets] / snapshot_anchor
-            _, corrected_delta, corrected_gamma = corrected_bs(
-                spot[ml_markets, None], book.strike, tau, ml_var, pricing.ml
-            )
-            delta[ml_markets] = corrected_delta[:, idx]
-            gamma[ml_markets] = corrected_gamma[:, idx]
-        delta -= put
         signed_gamma = -contracts * gamma.sum(axis=1)
         if step == design.burn:
             gamma_at_shock[:] = signed_gamma
+            if audit:
+                common_spot = spot[reference]
+                _, common_gamma = hedge_greeks(
+                    book,
+                    greeks,
+                    pricing,
+                    common_spot,
+                    realized[reference],
+                    garch_state[reference] if garch_state is not None else None,
+                    tau,
+                    physical,
+                    design,
+                )
+                state_matched_gamma[:] = (
+                    -contracts * common_gamma.sum(axis=1) * common_spot * 0.01
+                )
+                live_scaled_gamma[:] = signed_gamma * spot * 0.01
         scheduled = step % book.cadence == book.phase
         orders[:, hedger_slice] = np.where(
             scheduled & book.active[:, None],
@@ -415,8 +531,8 @@ def simulate(
         provider_btc += provider_fill
         provider_cash += (fees.sum(axis=1) - provider_fill) * spot
         realized += ewma_weight * (log_return**2 * HOURS_PER_YEAR - realized)
-        if pricing is not None:
-            garch_state = pricing.garch.update(garch_state, log_return[garch_markets])
+        if pricing is not None and garch_state is not None:
+            garch_state = pricing.garch.update(garch_state, log_return)
         trend += design.trend_weight * (log_return - trend)
 
         next_tau = tau - DT
@@ -436,6 +552,11 @@ def simulate(
             - capital
         )
         offset = step - design.burn
+        if audit and offset >= 0:
+            limit_hit = np.abs(orders.sum(axis=1)) > depth * design.return_band
+            capped_hours += limit_hit
+            if offset < design.window:
+                capped_post_shock += limit_hit
         if 0 <= offset < design.window:
             post_orders[offset] = orders[:, hedger_slice]
             gross_post_qty += np.abs(orders).sum(axis=1)
@@ -509,6 +630,14 @@ def simulate(
                 **{name: float(values[index]) for name, values in facts.items()},
             }
         )
+    if audit:
+        for index, row in enumerate(rows):
+            row.update(
+                gamma_live_btc_per_pct=float(live_scaled_gamma[index]),
+                gamma_common_btc_per_pct=float(state_matched_gamma[index]),
+                capped_after_burn=int(capped_hours[index]),
+                capped_in_window=int(capped_post_shock[index]),
+            )
     paths = (
         {
             **anchor,
@@ -519,22 +648,16 @@ def simulate(
             "composition": book.label,
             "liquidity": book.liquidity,
             "uses_heston": book.uses_heston,
-            "uses_leland": uses_leland,
+            "uses_leland": book.label == "Leland",
             "hedge_strike": book.strike[idx],
             "hedge_maturity_years": book.maturity[idx],
             "hedge_is_put": book.put,
             "hedge_contracts_btc": np.repeat(-contracts, HEDGERS),
+            "hedge_model": book.hedge_model,
         }
         if retain
         else {}
     )
-    if retain:
-        hedge_model = np.broadcast_to(
-            np.where(book.label == "Mixed", "BS", book.label)[:, None],
-            book.uses_heston.shape,
-        ).copy()
-        hedge_model[book.uses_heston] = "Heston"
-        paths["hedge_model"] = hedge_model
     return RunBlock(rows, paths)
 
 

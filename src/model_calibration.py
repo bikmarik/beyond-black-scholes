@@ -6,13 +6,12 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import LinearConstraint, least_squares, minimize, minimize_scalar
 
-from .calibration import SPLIT
+from .calibration import HESTON_BOUNDS, SPLIT, ParameterBounds
 from .config import DESIGN
 from .forecasts import Garch, PriceCorrection, corrected_bs, correction_experts
 from .options import Heston, HestonFourier, Jumps, Merton, black_scholes, merton
 
-_JUMP_LOWER = (0.0, -0.45, 0.02)
-_JUMP_UPPER = (15.0, 0.45, 0.55)
+JUMP_BOUNDS: ParameterBounds = ((0.0, -0.45, 0.02), (15.0, 0.45, 0.55))
 
 
 @dataclass(frozen=True)
@@ -187,7 +186,7 @@ def fit_merton(
         least_squares(
             merton_residual,
             start,
-            bounds=([0.025, *_JUMP_LOWER], [1.50, *_JUMP_UPPER]),
+            bounds=([0.025, *JUMP_BOUNDS[0]], [1.50, *JUMP_BOUNDS[1]]),
             max_nfev=300,
         )
         for start in (
@@ -212,6 +211,8 @@ def fit_bates(
     call_mid: np.ndarray,
     heston: Heston,
     merton_jumps: Jumps,
+    variance_bounds: ParameterBounds = HESTON_BOUNDS,
+    jump_bounds: ParameterBounds = JUMP_BOUNDS,
 ) -> tuple[Heston, Jumps, np.ndarray, bool]:
     """Fit the Bates risk-neutral model by bounded weighted least squares.
 
@@ -221,6 +222,8 @@ def fit_bates(
         call_mid: Observed call-equivalent midpoint divided by forward.
         heston: Previously fitted stochastic variance used as a starting point.
         merton_jumps: Previously fitted jumps used as one starting point.
+        variance_bounds: Lower and upper bounds on stochastic-variance parameters.
+        jump_bounds: Lower and upper bounds on Poisson jump parameters.
 
     Returns:
         Fitted diffusion and jump parameters, normalized price errors, and a bound flag.
@@ -236,8 +239,8 @@ def fit_bates(
         heston.rho,
         heston.initial_variance,
     ]
-    bates_lo = [0.3, 0.04, 0.10, -0.95, 0.04, *_JUMP_LOWER]
-    bates_hi = [25.0, 1.50, 5.00, 0.95, 1.50, *_JUMP_UPPER]
+    bates_lo = [*variance_bounds[0], *jump_bounds[0]]
+    bates_hi = [*variance_bounds[1], *jump_bounds[1]]
     fourier = HestonFourier()
 
     def bates_residual(values: np.ndarray) -> np.ndarray:

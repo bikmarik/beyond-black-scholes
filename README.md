@@ -17,6 +17,17 @@ python -m src.figures
 
 The included extracts let the experiment run offline. See [data provenance](data/README.md) and the [experimental protocol](assets/protocol.md). Each worker handles independent seed blocks. A full run records one complete agent ledger by default. Pass `--ledger all` for full individual tapes across all 50 blocks, which require several GB. The small public example stores aggregate paths from the first block.
 
+Run the numerical audit, cap sensitivity and full combinatorial follow-up with:
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+python -m src.robustness --workers 4
+python -m src.diversity --workers 4
+python -m src.final_figures
+```
+
+See the [research checks and final figures](assets/research_checks.md).
+
 ## Results
 
 The expanded experiment ran 2,250 markets across seven single-model arms, a mixed Black–Scholes/Heston arm, and a static-hedge control. Each arm ran at five liquidity settings with 50 independent seed blocks. A run contains 200 agents and 2,000 hourly auctions.

@@ -17,6 +17,8 @@ MODEL_FAMILIES = (
     ("Advanced stochastic", ("Heston", "Merton", "Bates")),
     ("Data-driven", ("BS + GARCH", "BS + ML")),
 )
+HEDGING_MODELS = tuple(model for _, family in MODEL_FAMILIES for model in family)
+ALL_MODEL_MIX = "Mixed seven"
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,8 @@
+{
+  "grid_points": 147,
+  "max_price_error_usd_per_100_spot": 3.375077994860476e-14,
+  "max_delta_reference_error": 8.881784197001252e-16,
+  "max_delta_finite_difference_error": 3.281695470924717e-09,
+  "max_gamma_finite_difference_error": 7.065115020798984e-10,
+  "max_forward_error_usd_per_100_spot": 1.4210854715202004e-14
+}

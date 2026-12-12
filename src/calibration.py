@@ -14,6 +14,11 @@ from .options import Heston, HestonFourier
 SPLIT = pd.Timestamp("2024-01-01", tz="UTC")
 QUOTE_DAY = pd.Timestamp("2023-12-01", tz="UTC")
 HOUR_MS = 3_600_000
+ParameterBounds = tuple[tuple[float, ...], tuple[float, ...]]
+HESTON_BOUNDS: ParameterBounds = (
+    (0.3, 0.04, 0.10, -0.95, 0.04),
+    (25.0, 1.50, 5.00, 0.95, 1.50),
+)
 
 
 @dataclass(frozen=True)
@@ -100,8 +105,19 @@ def fit_physical(spot: pd.DataFrame) -> Physical:
     )
 
 
-def fit_options(path: Path, spot: pd.DataFrame) -> tuple[OptionFit, pd.DataFrame]:
-    """Fit Heston to filtered OTM quote midpoints and return per-quote residuals."""
+def fit_options(
+    path: Path, spot: pd.DataFrame, bounds: ParameterBounds = HESTON_BOUNDS
+) -> tuple[OptionFit, pd.DataFrame]:
+    """Fit Heston to filtered out-of-the-money quote midpoints.
+
+    Args:
+        path: Raw Deribit snapshot.
+        spot: Validated spot candle frame used to convert coin-denominated premiums.
+        bounds: Lower and upper bounds in Heston parameter order.
+
+    Returns:
+        Model calibration and per-quote price diagnostics.
+    """
     # Matic et al. (2023), https://doi.org/10.1007/s11147-023-09194-6,
     # motivates a separate options-price fit. This implementation fits Heston directly.
     frame = pd.read_csv(path)
@@ -156,8 +172,7 @@ def fit_options(path: Path, spot: pd.DataFrame) -> tuple[OptionFit, pd.DataFrame
     # Equal weight in maturity/strike units after scaling by √τ as a vega proxy.
     weights = 10_000 / np.sqrt(tau)
     fourier = HestonFourier()
-    lower = [0.3, 0.04, 0.10, -0.95, 0.04]
-    upper = [25.0, 1.50, 5.00, 0.95, 1.50]
+    lower, upper = bounds
     starts = (
         [3.0, 0.35, 0.8, -0.4, 0.25],
         [8.0, 0.5, 1.5, 0.1, 0.35],
