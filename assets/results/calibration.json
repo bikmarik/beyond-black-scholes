@@ -1,0 +1,175 @@
+{
+  "physical": {
+    "spot": 42283.58,
+    "depth_scale": 973.0297,
+    "hourly_rms": 0.00388610462146799,
+    "theta": 0.13229184796999505,
+    "kappa": 659.6640457749917,
+    "vol_of_vol": 18.897838697084552,
+    "rho": 0.20259846871498896,
+    "train_hours": 4416,
+    "holdout_hours": 4368,
+    "daily_observations": 184,
+    "daily_persistence": 0.16409680423911185
+  },
+  "option_fit": {
+    "params": {
+      "kappa": 24.99999999923205,
+      "theta": 0.3696403739791053,
+      "vol_of_vol": 4.999999999999999,
+      "rho": 0.12407759985610566,
+      "initial_variance": 0.10319434698923313
+    },
+    "snapshot_spot": 37723.97,
+    "quotes": 144,
+    "maturities": 7,
+    "midpoint_rmse_bp": 20.249979372611897,
+    "midpoint_inside_spread": 0.20833333333333334,
+    "at_bound": true
+  },
+  "inputs_sha256": {
+    "btc_spot_hourly.csv": "75fd513191a186969b66abcef45ab5addaa75997335efcccb21738a6f494275a",
+    "deribit_btc_snapshot.csv": "51bb6787eea1be9cfd274c8168d233f6b0bf958832e05b2ae62a528908c2b8e6"
+  },
+  "design": {
+    "steps": 2000,
+    "burn": 500,
+    "window": 72,
+    "validation_delay": 120,
+    "blocks": 50,
+    "seed": 20261212,
+    "liquidity": [
+      0.65,
+      0.8,
+      1.0,
+      1.25,
+      1.5
+    ],
+    "baseline": 1.0,
+    "shock_log": -0.06,
+    "shock_half_life": 6,
+    "return_band": 0.04,
+    "fee": 0.0002,
+    "fundamental_gain": 0.6,
+    "momentum_gain": 0.15,
+    "trend_weight": 0.25,
+    "noise_share": 0.35,
+    "option_scale": 0.55,
+    "capital_in_btc": 250.0,
+    "strikes": [
+      0.9,
+      0.95,
+      0.98,
+      1.0,
+      1.02,
+      1.05,
+      1.1
+    ],
+    "expiries_days": [
+      100,
+      130
+    ],
+    "bs_ewma_half_life": 24,
+    "variance_floor": 0.0025,
+    "recovery_fraction": 0.99,
+    "alpha": 0.05,
+    "bootstrap_draws": 19999,
+    "skew_limit": 1.5,
+    "outlier_limit": 6.0
+  },
+  "compositions": [
+    "BS",
+    "Mixed",
+    "Heston",
+    "Static",
+    "Leland",
+    "Merton",
+    "Bates",
+    "BS + GARCH",
+    "BS + ML"
+  ],
+  "families": {
+    "Classical analytical": [
+      "BS",
+      "Leland"
+    ],
+    "Advanced stochastic": [
+      "Heston",
+      "Merton",
+      "Bates"
+    ],
+    "Data-driven": [
+      "BS + GARCH",
+      "BS + ML"
+    ]
+  },
+  "additional_model_params": {
+    "merton": {
+      "variance": 0.13176987450653455,
+      "jumps": {
+        "intensity": 0.8379246976597546,
+        "log_mean": -0.09956504359205047,
+        "log_std": 0.549999999999955
+      }
+    },
+    "bates": {
+      "kappa": 24.999999999999886,
+      "theta": 0.3294061226839711,
+      "vol_of_vol": 4.170236898473788,
+      "rho": 0.301805645907363,
+      "initial_variance": 0.08852252497402177
+    },
+    "bates_jumps": {
+      "intensity": 0.27712527129462816,
+      "log_mean": -0.3789812534199633,
+      "log_std": 0.020000000000257253
+    },
+    "garch": {
+      "omega": 1.6890661363815664e-06,
+      "alpha": 0.2833534755783017,
+      "beta": 0.6794575043185683
+    },
+    "ml": {
+      "variance": 0.2696669425553043,
+      "weights": [
+        0.5722274530970514,
+        0.11170036712903166,
+        0.09839675862817128,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.21767542114574584
+      ]
+    }
+  },
+  "additional_model_fit": {
+    "bs": {
+      "midpoint_rmse_bp": 79.89687450504039,
+      "midpoint_inside_spread": 0.020833333333333332,
+      "leave_expiry_out_rmse_bp": 94.19419369386313
+    },
+    "ml": {
+      "midpoint_rmse_bp": 75.15215468525064,
+      "midpoint_inside_spread": 0.013888888888888888,
+      "leave_expiry_out_rmse_bp": 90.22184975868893
+    },
+    "merton": {
+      "midpoint_rmse_bp": 32.55846555688673,
+      "midpoint_inside_spread": 0.09722222222222222,
+      "at_bound": true
+    },
+    "bates": {
+      "midpoint_rmse_bp": 19.03835721636571,
+      "midpoint_inside_spread": 0.2708333333333333,
+      "at_bound": true
+    },
+    "garch": {
+      "train_observations": 4415,
+      "holdout_observations": 4368,
+      "garch_holdout_qlike": -9.60979883663791,
+      "ewma_holdout_qlike": -9.512668623117841
+    }
+  }
+}

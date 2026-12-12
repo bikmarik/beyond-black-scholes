@@ -1,0 +1,4 @@
+hypothesis,pvalue,pvalue_holm,reject
+H1,0.999999989996865,1.0,False
+H2,0.4131843041178261,1.0,False
+H3,0.6762,1.0,False

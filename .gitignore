@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Optional simulation ledgers and local manuscript build files
+assets/results/ledgers/
+assets/.build/
